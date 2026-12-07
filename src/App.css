@@ -505,15 +505,15 @@
 .game-controls {
   position: absolute;
   z-index: 3;
-  right: -3%;
-  bottom: 5%;
-  width: min(220px, 23vw);
-  padding: 14px 12px 13px;
+  right: -1%;
+  bottom: 2%;
+  width: min(320px, 27vw);
+  padding: 17px 16px 15px;
   background: var(--cream);
   border: 2px solid var(--ink);
   border-radius: 3px 18px 4px 15px;
-  box-shadow: 6px 6px 0 var(--blue);
-  transform: rotate(2deg);
+  box-shadow: 8px 8px 0 var(--blue);
+  transform: rotate(1deg);
 }
 
 .difficulty-picker > .section-label {
@@ -528,13 +528,13 @@
 .difficulty-options {
   display: flex;
   align-items: stretch;
-  gap: 5px;
+  gap: 7px;
 }
 
 .difficulty-card {
   min-width: 0;
-  min-height: 83px;
-  padding: 7px 6px;
+  min-height: 88px;
+  padding: 8px 7px;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -579,14 +579,14 @@
 
 .difficulty-name {
   color: inherit;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 900;
 }
 
 .difficulty-card small {
   color: inherit;
   font-family: var(--mono);
-  font-size: 6px;
+  font-size: 7px;
   opacity: 0.76;
 }
 
@@ -610,8 +610,73 @@
   color: var(--yellow);
 }
 
+.mode-picker {
+  margin-top: 16px;
+}
+
+.mode-picker > .section-label {
+  margin: 0 0 9px 3px;
+  color: var(--ink);
+}
+
+.mode-picker > .section-label span {
+  color: var(--orange);
+}
+
+.mode-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.mode-card {
+  min-width: 0;
+  min-height: 66px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  color: var(--ink);
+  background: #fff;
+  border: 1.5px solid var(--ink);
+  border-radius: 3px 11px 3px 8px;
+  box-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.mode-card:nth-child(odd) {
+  transform: rotate(-1deg);
+}
+
+.mode-card:nth-child(even) {
+  transform: rotate(1deg);
+}
+
+.mode-card:hover {
+  transform: translateY(-3px) rotate(0);
+}
+
+.mode-card.is-selected {
+  color: var(--yellow);
+  background: var(--blue);
+  box-shadow: 2px 3px 0 var(--ink);
+}
+
+.mode-card.is-selected .difficulty-index {
+  color: #c3bcff;
+}
+
+.mode-card small {
+  color: inherit;
+  font-size: 8px;
+  line-height: 1.25;
+  opacity: 0.8;
+}
+
 .controls {
-  margin-top: 13px;
+  margin-top: 15px;
 }
 
 .control-heading {
@@ -636,14 +701,18 @@
 .controls p {
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin: 5px 0;
+  gap: 3px;
+  margin: 6px 0;
   color: #514a6a;
   font-size: 8px;
 }
 
 .controls p > span {
   padding: 0 2px;
+}
+
+.controls p > span:not(:first-child) {
+  line-height: 1.4;
 }
 
 kbd {
@@ -790,12 +859,41 @@ kbd {
   }
 
   .board-panel {
-    width: 47vw;
+    width: 44vw;
   }
 
   .game-controls {
-    right: -3%;
-    width: 190px;
+    right: -1%;
+    width: min(290px, 33vw);
+    padding: 14px 12px;
+  }
+
+  .difficulty-card {
+    min-height: 78px;
+    padding-inline: 5px;
+  }
+
+  .difficulty-name {
+    font-size: 9px;
+  }
+
+  .difficulty-card small,
+  .difficulty-card b i {
+    font-size: 6px;
+  }
+
+  .mode-card {
+    min-height: 59px;
+    padding-inline: 7px;
+  }
+
+  .mode-card small {
+    font-size: 7px;
+  }
+
+  .controls p {
+    flex-wrap: wrap;
+    font-size: 7px;
   }
 }
 
@@ -898,11 +996,12 @@ kbd {
   .game-controls {
     order: 3;
     width: min(100%, 480px);
+    padding: 16px 14px;
     transform: rotate(-1deg);
   }
 
   .difficulty-card {
-    min-height: 76px;
+    min-height: 84px;
   }
 
   .difficulty-name {
@@ -915,6 +1014,15 @@ kbd {
 
   .difficulty-card b {
     font-size: 10px;
+  }
+
+  .mode-card {
+    min-height: 68px;
+    padding: 8px 10px;
+  }
+
+  .mode-card small {
+    font-size: 8px;
   }
 
   .mobile-controls {
@@ -942,6 +1050,18 @@ kbd {
     touch-action: manipulation;
   }
 
+  .second-mobile-controls {
+    margin-top: 10px;
+  }
+
+  .second-mobile-controls > span {
+    color: var(--cream);
+    font-family: var(--mono);
+    font-size: 8px;
+    font-weight: 900;
+    text-shadow: 1px 1px var(--ink);
+  }
+
   .mobile-controls button:active {
     color: var(--ink);
     background: var(--orange);
@@ -963,6 +1083,10 @@ kbd {
 
   .difficulty-card {
     padding-inline: 4px;
+  }
+
+  .mode-card {
+    padding-inline: 6px;
   }
 
   .difficulty-name {

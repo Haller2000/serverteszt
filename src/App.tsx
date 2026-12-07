@@ -4,15 +4,26 @@ import './App.css'
 type Point = { x: number; y: number }
 type Direction = 'up' | 'down' | 'left' | 'right'
 type Difficulty = 'easy' | 'medium' | 'hard'
+type GameMode = 'classic' | 'doublePoints' | 'wrap' | 'twoHeaded'
 type GameStatus = 'ready' | 'playing' | 'paused' | 'over' | 'won'
 type GameState = {
   snake: Point[]
+  secondSnake: Point[]
   food: Point
   status: GameStatus
   score: number
   direction: Direction
+  secondDirection: Direction
   difficulty: Difficulty
+  mode: GameMode
   boardSize: number
+}
+
+const GAME_MODES: Record<GameMode, { label: string; subtitle: string }> = {
+  classic: { label: 'Klasszikus', subtitle: 'Eredeti szabályok' },
+  doublePoints: { label: 'Dupla pont', subtitle: 'Minden falat ×2' },
+  wrap: { label: 'Átjáró falak', subtitle: 'A túloldalon jössz ki' },
+  twoHeaded: { label: 'Kétfejű', subtitle: 'Nyilak + WASD' },
 }
 
 const DIFFICULTIES: Record<
@@ -77,7 +88,7 @@ function randomFood(snake: Point[], boardSize: number): Point {
   return emptyCells[Math.floor(Math.random() * emptyCells.length)] ?? { x: 0, y: 0 }
 }
 
-function createGame(difficulty: Difficulty): GameState {
+function createGame(difficulty: Difficulty, mode: GameMode = 'classic'): GameState {
   const boardSize = DIFFICULTIES[difficulty].boardSize
   const center = Math.floor(boardSize / 2)
   const snake = [
@@ -85,13 +96,24 @@ function createGame(difficulty: Difficulty): GameState {
     { x: center - 1, y: center },
     { x: center - 2, y: center },
   ]
+  const secondSnake = mode === 'twoHeaded'
+    ? [
+        { x: center + 2, y: center },
+        { x: center + 3, y: center },
+        { x: center + 4, y: center },
+      ]
+    : []
+  const occupied = [...snake, ...secondSnake]
   return {
     snake,
-    food: randomFood(snake, boardSize),
+    secondSnake,
+    food: randomFood(occupied, boardSize),
     status: 'ready',
     score: 0,
     direction: 'right',
+    secondDirection: 'left',
     difficulty,
+    mode,
     boardSize,
   }
 }
@@ -111,14 +133,18 @@ function getSavedHighScores(): Record<Difficulty, number> {
 
 function App() {
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')
-  const [game, setGame] = useState<GameState>(() => createGame('medium'))
+  const [mode, setMode] = useState<GameMode>('classic')
+  const [game, setGame] = useState<GameState>(() => createGame('medium', 'classic'))
   const [highScores, setHighScores] = useState(getSavedHighScores)
   const highScoresRef = useRef(highScores)
   const directionRef = useRef<Direction>('right')
+  const secondDirectionRef = useRef<Direction>('left')
   const queuedDirectionsRef = useRef<Direction[]>([])
+  const secondQueuedDirectionsRef = useRef<Direction[]>([])
   const gameRef = useRef(game)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const previousSnakeRef = useRef(game.snake)
+  const previousSecondSnakeRef = useRef(game.secondSnake)
   const lastStepAtRef = useRef(0)
   const stepDurationRef = useRef(DIFFICULTIES.medium.speed)
 
@@ -127,31 +153,55 @@ function App() {
     setGame(nextGame)
   }, [])
 
-  const startGame = useCallback((nextDifficulty: Difficulty = difficulty) => {
+  const startGame = useCallback((
+    nextDifficulty: Difficulty = difficulty,
+    nextMode: GameMode = mode,
+  ) => {
     setDifficulty(nextDifficulty)
+    setMode(nextMode)
     directionRef.current = 'right'
+    secondDirectionRef.current = 'left'
     queuedDirectionsRef.current = []
-    const nextGame = createGame(nextDifficulty)
+    secondQueuedDirectionsRef.current = []
+    const nextGame = createGame(nextDifficulty, nextMode)
     previousSnakeRef.current = nextGame.snake
+    previousSecondSnakeRef.current = nextGame.secondSnake
     lastStepAtRef.current = performance.now()
     stepDurationRef.current = DIFFICULTIES[nextDifficulty].speed
     updateGame({ ...nextGame, status: 'playing' })
-  }, [difficulty, updateGame])
+  }, [difficulty, mode, updateGame])
 
   const selectDifficulty = useCallback((nextDifficulty: Difficulty) => {
     setDifficulty(nextDifficulty)
     directionRef.current = 'right'
+    secondDirectionRef.current = 'left'
     queuedDirectionsRef.current = []
-    const nextGame = createGame(nextDifficulty)
+    secondQueuedDirectionsRef.current = []
+    const nextGame = createGame(nextDifficulty, mode)
     previousSnakeRef.current = nextGame.snake
+    previousSecondSnakeRef.current = nextGame.secondSnake
     lastStepAtRef.current = performance.now()
     stepDurationRef.current = DIFFICULTIES[nextDifficulty].speed
     updateGame(nextGame)
-  }, [updateGame])
+  }, [mode, updateGame])
 
-  const changeDirection = useCallback((nextDirection: Direction) => {
-    const queue = queuedDirectionsRef.current
-    const lastDirection = queue.at(-1) ?? directionRef.current
+  const selectMode = useCallback((nextMode: GameMode) => {
+    setMode(nextMode)
+    directionRef.current = 'right'
+    secondDirectionRef.current = 'left'
+    queuedDirectionsRef.current = []
+    secondQueuedDirectionsRef.current = []
+    const nextGame = createGame(difficulty, nextMode)
+    previousSnakeRef.current = nextGame.snake
+    previousSecondSnakeRef.current = nextGame.secondSnake
+    lastStepAtRef.current = performance.now()
+    updateGame(nextGame)
+  }, [difficulty, updateGame])
+
+  const changeDirection = useCallback((nextDirection: Direction, player = 1) => {
+    const queue = player === 2 ? secondQueuedDirectionsRef.current : queuedDirectionsRef.current
+    const currentDirection = player === 2 ? secondDirectionRef.current : directionRef.current
+    const lastDirection = queue.at(-1) ?? currentDirection
     if (
       nextDirection === lastDirection ||
       nextDirection === OPPOSITE[lastDirection] ||
@@ -177,21 +227,23 @@ function App() {
         return
       }
 
+      const key = event.key.toLowerCase()
       const directionKeys: Record<string, Direction> = {
         arrowup: 'up',
-        w: 'up',
         arrowdown: 'down',
-        s: 'down',
         arrowleft: 'left',
-        a: 'left',
         arrowright: 'right',
+        w: 'up',
+        s: 'down',
+        a: 'left',
         d: 'right',
       }
-      const nextDirection = directionKeys[event.key.toLowerCase()]
+      const nextDirection = directionKeys[key]
       if (!nextDirection) return
       event.preventDefault()
       if (event.repeat) return
-      changeDirection(nextDirection)
+      const player = gameRef.current.mode === 'twoHeaded' && 'wasd'.includes(key) ? 2 : 1
+      changeDirection(nextDirection, player)
       if (gameRef.current.status === 'ready') {
         updateGame({ ...gameRef.current, status: 'playing' })
       }
@@ -212,44 +264,77 @@ function App() {
     const timer = window.setInterval(() => {
       const currentGame = gameRef.current
       previousSnakeRef.current = currentGame.snake
+      previousSecondSnakeRef.current = currentGame.secondSnake
       lastStepAtRef.current = performance.now()
       const queuedDirection = queuedDirectionsRef.current.shift()
       if (queuedDirection) directionRef.current = queuedDirection
+      const secondQueuedDirection = secondQueuedDirectionsRef.current.shift()
+      if (secondQueuedDirection) secondDirectionRef.current = secondQueuedDirection
 
-      const movement = DIRECTIONS[directionRef.current]
-      const head = {
-        x: currentGame.snake[0].x + movement.x,
-        y: currentGame.snake[0].y + movement.y,
-      }
-      const isEating = head.x === currentGame.food.x && head.y === currentGame.food.y
-      const bodyToCheck = isEating
-        ? currentGame.snake
-        : currentGame.snake.slice(0, -1)
-      const hitWall =
-        head.x < 0 ||
-        head.x >= currentGame.boardSize ||
-        head.y < 0 ||
-        head.y >= currentGame.boardSize
-      const hitSelf = bodyToCheck.some(
-        (segment) => segment.x === head.x && segment.y === head.y,
+      const snakes = currentGame.mode === 'twoHeaded'
+        ? [currentGame.snake, currentGame.secondSnake]
+        : [currentGame.snake]
+      const directions = [directionRef.current, secondDirectionRef.current]
+      const moves = snakes.map((snake, index) => {
+        const movement = DIRECTIONS[directions[index]]
+        let head = {
+          x: snake[0].x + movement.x,
+          y: snake[0].y + movement.y,
+        }
+        const hitWall = currentGame.mode !== 'wrap' && (
+          head.x < 0 ||
+          head.x >= currentGame.boardSize ||
+          head.y < 0 ||
+          head.y >= currentGame.boardSize
+        )
+        if (currentGame.mode === 'wrap') {
+          head = {
+            x: (head.x + currentGame.boardSize) % currentGame.boardSize,
+            y: (head.y + currentGame.boardSize) % currentGame.boardSize,
+          }
+        }
+        const isEating = head.x === currentGame.food.x && head.y === currentGame.food.y
+        const bodyToCheck = isEating ? snake : snake.slice(0, -1)
+        const hitSelf = bodyToCheck.some(
+          (segment) => segment.x === head.x && segment.y === head.y,
+        )
+        return { head, isEating, bodyToCheck, hitWall, hitSelf }
+      })
+      const hitOtherSnake = moves.some((move, index) =>
+        moves.some((otherMove, otherIndex) =>
+          index !== otherIndex && (
+            move.head.x === otherMove.head.x && move.head.y === otherMove.head.y ||
+            otherMove.bodyToCheck.some(
+              (segment) => segment.x === move.head.x && segment.y === move.head.y,
+            )
+          ),
+        ),
       )
 
-      if (hitWall || hitSelf) {
+      if (moves.some((move) => move.hitWall || move.hitSelf) || hitOtherSnake) {
         previousSnakeRef.current = []
+        previousSecondSnakeRef.current = []
         updateGame({
           ...currentGame,
           snake: [],
-          direction: directionRef.current,
+          secondSnake: [],
+          direction: directions[0],
+          secondDirection: directions[1],
           status: 'over',
         })
         return
       }
 
-      const snake = [head, ...bodyToCheck]
+      const nextSnakes = moves.map(({ head, bodyToCheck }) => [head, ...bodyToCheck])
+      const ateFood = moves.some((move) => move.isEating)
+      const points = DIFFICULTIES[currentGame.difficulty].pointsPerApple
       const score = currentGame.score + (
-        isEating ? DIFFICULTIES[currentGame.difficulty].pointsPerApple : 0
+        ateFood ? points * (currentGame.mode === 'doublePoints' ? 2 : 1) : 0
       )
-      const status = snake.length === currentGame.boardSize ** 2 ? 'won' : 'playing'
+      const status = nextSnakes.reduce((total, snake) => total + snake.length, 0)
+        >= currentGame.boardSize ** 2
+        ? 'won'
+        : 'playing'
       const currentHighScore = highScoresRef.current[currentGame.difficulty]
       if (score > currentHighScore) {
         const nextHighScores = {
@@ -265,13 +350,15 @@ function App() {
       }
       updateGame({
         ...currentGame,
-        snake,
-        food: isEating && status !== 'won'
-          ? randomFood(snake, currentGame.boardSize)
+        snake: nextSnakes[0],
+        secondSnake: nextSnakes[1] ?? [],
+        food: ateFood && status !== 'won'
+          ? randomFood(nextSnakes.flat(), currentGame.boardSize)
           : currentGame.food,
         score,
         status,
-        direction: directionRef.current,
+        direction: directions[0],
+        secondDirection: directions[1],
       })
     }, tickDuration)
 
@@ -317,71 +404,77 @@ function App() {
       const progress = currentGame.status === 'playing'
         ? Math.min(1, (now - lastStepAtRef.current) / stepDurationRef.current)
         : 1
-      const previousSnake = previousSnakeRef.current
-      const points = currentGame.snake.map((segment, index) => {
-        const previous = previousSnake[index] ?? segment
-        return {
-          x: (previous.x + (segment.x - previous.x) * progress + 0.5) * cellSize,
-          y: (previous.y + (segment.y - previous.y) * progress + 0.5) * cellSize,
+      const snakes = [currentGame.snake, currentGame.secondSnake]
+      const previousSnakes = [previousSnakeRef.current, previousSecondSnakeRef.current]
+      const snakeColors = ['#ff563b', '#384cff']
+      snakes.forEach((snake, snakeIndex) => {
+        const points = snake.map((segment, index) => {
+          const previous = previousSnakes[snakeIndex][index] ?? segment
+          return {
+            x: (previous.x + (segment.x - previous.x) * progress + 0.5) * cellSize,
+            y: (previous.y + (segment.y - previous.y) * progress + 0.5) * cellSize,
+          }
+        })
+
+        if (points.length > 1) {
+          context.beginPath()
+          context.moveTo(points[0].x, points[0].y)
+          for (let index = 1; index < points.length - 1; index += 1) {
+            const point = points[index]
+            const nextPoint = points[index + 1]
+            context.quadraticCurveTo(
+              point.x,
+              point.y,
+              (point.x + nextPoint.x) / 2,
+              (point.y + nextPoint.y) / 2,
+            )
+          }
+          const tail = points[points.length - 1]
+          context.lineTo(tail.x, tail.y)
+          context.lineCap = 'round'
+          context.lineJoin = 'round'
+          context.lineWidth = cellSize * 0.88
+          context.strokeStyle = '#171525'
+          context.stroke()
+          context.lineWidth = cellSize * 0.72
+          context.strokeStyle = snakeColors[snakeIndex]
+          context.stroke()
+          context.lineWidth = cellSize * 0.11
+          context.strokeStyle = '#ffe75b99'
+          context.stroke()
+        }
+
+        if (points.length > 0) {
+          const head = points[0]
+          context.beginPath()
+          context.arc(head.x, head.y, cellSize * 0.43, 0, Math.PI * 2)
+          context.fillStyle = '#ffe75b'
+          context.fill()
+
+          const forward = DIRECTIONS[snakeIndex === 0
+            ? currentGame.direction
+            : currentGame.secondDirection]
+          const side = { x: -forward.y, y: forward.x }
+          for (const sideOffset of [-1, 1]) {
+            const eyeX = head.x + (forward.x * 0.11 + side.x * sideOffset * 0.19) * cellSize
+            const eyeY = head.y + (forward.y * 0.11 + side.y * sideOffset * 0.19) * cellSize
+            context.beginPath()
+            context.arc(eyeX, eyeY, cellSize * 0.115, 0, Math.PI * 2)
+            context.fillStyle = '#fffaff'
+            context.fill()
+            context.beginPath()
+            context.arc(
+              eyeX + forward.x * cellSize * 0.035,
+              eyeY + forward.y * cellSize * 0.035,
+              cellSize * 0.052,
+              0,
+              Math.PI * 2,
+            )
+            context.fillStyle = '#29204d'
+            context.fill()
+          }
         }
       })
-
-      if (points.length > 1) {
-        context.beginPath()
-        context.moveTo(points[0].x, points[0].y)
-        for (let index = 1; index < points.length - 1; index += 1) {
-          const point = points[index]
-          const nextPoint = points[index + 1]
-          context.quadraticCurveTo(
-            point.x,
-            point.y,
-            (point.x + nextPoint.x) / 2,
-            (point.y + nextPoint.y) / 2,
-          )
-        }
-        const tail = points[points.length - 1]
-        context.lineTo(tail.x, tail.y)
-        context.lineCap = 'round'
-        context.lineJoin = 'round'
-        context.lineWidth = cellSize * 0.88
-        context.strokeStyle = '#171525'
-        context.stroke()
-        context.lineWidth = cellSize * 0.72
-        context.strokeStyle = '#ff563b'
-        context.stroke()
-        context.lineWidth = cellSize * 0.11
-        context.strokeStyle = '#ffe75b99'
-        context.stroke()
-      }
-
-      if (points.length > 0) {
-        const head = points[0]
-        context.beginPath()
-        context.arc(head.x, head.y, cellSize * 0.43, 0, Math.PI * 2)
-        context.fillStyle = '#ffe75b'
-        context.fill()
-
-        const forward = DIRECTIONS[currentGame.direction]
-        const side = { x: -forward.y, y: forward.x }
-        for (const sideOffset of [-1, 1]) {
-          const eyeX = head.x + (forward.x * 0.11 + side.x * sideOffset * 0.19) * cellSize
-          const eyeY = head.y + (forward.y * 0.11 + side.y * sideOffset * 0.19) * cellSize
-          context.beginPath()
-          context.arc(eyeX, eyeY, cellSize * 0.115, 0, Math.PI * 2)
-          context.fillStyle = '#fffaff'
-          context.fill()
-          context.beginPath()
-          context.arc(
-            eyeX + forward.x * cellSize * 0.035,
-            eyeY + forward.y * cellSize * 0.035,
-            cellSize * 0.052,
-            0,
-            Math.PI * 2,
-          )
-          context.fillStyle = '#29204d'
-          context.fill()
-        }
-      }
 
       const foodX = (currentGame.food.x + 0.5) * cellSize
       const foodY = (currentGame.food.y + 0.53) * cellSize
@@ -527,7 +620,7 @@ function App() {
           <div className="board-footer">
             <span><i className="legend-snake" /> KÍGYÓ</span>
             <span><i className="legend-food" /> FALAT</span>
-            <span className="footer-hint">FALAT ÉRTÉKE <b>+{DIFFICULTIES[difficulty].pointsPerApple}</b></span>
+            <span className="footer-hint">FALAT ÉRTÉKE <b>+{DIFFICULTIES[difficulty].pointsPerApple * (mode === 'doublePoints' ? 2 : 1)}</b></span>
           </div>
 
           <div className="mobile-controls" aria-label="Érintőképernyős irányítás">
@@ -538,6 +631,17 @@ function App() {
               <button onClick={() => changeDirection('right')} aria-label="Jobbra">→</button>
             </div>
           </div>
+          {mode === 'twoHeaded' && (
+            <div className="mobile-controls second-mobile-controls" aria-label="Második kígyó irányítása">
+              <span>2. KÍGYÓ</span>
+              <button onClick={() => changeDirection('up', 2)} aria-label="Második kígyó fel">↑</button>
+              <div>
+                <button onClick={() => changeDirection('left', 2)} aria-label="Második kígyó balra">←</button>
+                <button onClick={() => changeDirection('down', 2)} aria-label="Második kígyó le">↓</button>
+                <button onClick={() => changeDirection('right', 2)} aria-label="Második kígyó jobbra">→</button>
+              </div>
+            </div>
+          )}
           <span className="board-sticker">NO<br />BRAKES</span>
           <span className="board-coordinate">GRID {String(game.boardSize).padStart(2, '0')}</span>
         </div>
@@ -562,12 +666,31 @@ function App() {
             </div>
           </div>
 
+          <div className="mode-picker">
+            <p className="section-label">VÁLASSZ JÁTÉKMÓDOT <span>✳</span></p>
+            <div className="mode-options">
+              {(Object.keys(GAME_MODES) as GameMode[]).map((gameMode, index) => (
+                <button
+                  className={`mode-card ${mode === gameMode ? 'is-selected' : ''}`}
+                  key={gameMode}
+                  onClick={() => selectMode(gameMode)}
+                  aria-pressed={mode === gameMode}
+                >
+                  <span className="difficulty-index">0{index + 1}</span>
+                  <span className="difficulty-name">{GAME_MODES[gameMode].label}</span>
+                  <small>{GAME_MODES[gameMode].subtitle}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="controls">
             <div className="control-heading">
               <span className="section-label">IRÁNYÍTÁS</span>
-              <span className="control-scribble">figyelj a kanyarra</span>
+              <span className="control-scribble">{mode === 'twoHeaded' ? 'két kígyó, két vezérlés' : 'figyelj a kanyarra'}</span>
             </div>
             <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span> / </span><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd></p>
+            {mode === 'twoHeaded' && <p><span>WASD: kék · nyilak: narancs</span></p>}
             <p><kbd>SPACE</kbd><span> szünet / folytatás</span></p>
           </div>
 
