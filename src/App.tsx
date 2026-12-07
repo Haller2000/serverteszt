@@ -4,11 +4,12 @@ import './App.css'
 type Point = { x: number; y: number }
 type Direction = 'up' | 'down' | 'left' | 'right'
 type Difficulty = 'easy' | 'medium' | 'hard'
-type GameMode = 'classic' | 'doublePoints' | 'wrap' | 'twoHeaded'
+type GameMode = 'classic' | 'obstacles' | 'wrap' | 'twoHeaded'
 type GameStatus = 'ready' | 'playing' | 'paused' | 'over' | 'won'
 type GameState = {
   snake: Point[]
   secondSnake: Point[]
+  obstacles: Point[]
   food: Point
   status: GameStatus
   score: number
@@ -21,7 +22,7 @@ type GameState = {
 
 const GAME_MODES: Record<GameMode, { label: string; subtitle: string }> = {
   classic: { label: 'Klasszikus', subtitle: 'Eredeti szabályok' },
-  doublePoints: { label: 'Dupla pont', subtitle: 'Minden falat ×2' },
+  obstacles: { label: 'Akadálypálya', subtitle: 'Kerüld ki a blokkokat' },
   wrap: { label: 'Átjáró falak', subtitle: 'A túloldalon jössz ki' },
   twoHeaded: { label: 'Kétfejű', subtitle: 'Nyilak + WASD' },
 }
@@ -76,11 +77,13 @@ const OPPOSITE: Record<Direction, Direction> = {
   right: 'left',
 }
 
-function randomFood(snake: Point[], boardSize: number): Point {
+function randomFood(snake: Point[], boardSize: number, obstacles: Point[] = []): Point {
   const emptyCells: Point[] = []
   for (let y = 0; y < boardSize; y += 1) {
     for (let x = 0; x < boardSize; x += 1) {
-      if (!snake.some((segment) => segment.x === x && segment.y === y)) {
+      const occupiedBySnake = snake.some((segment) => segment.x === x && segment.y === y)
+      const occupiedByObstacle = obstacles.some((obstacle) => obstacle.x === x && obstacle.y === y)
+      if (!occupiedBySnake && !occupiedByObstacle) {
         emptyCells.push({ x, y })
       }
     }
@@ -96,18 +99,35 @@ function createGame(difficulty: Difficulty, mode: GameMode = 'classic'): GameSta
     { x: center - 1, y: center },
     { x: center - 2, y: center },
   ]
+  const obstacles = mode === 'obstacles'
+    ? Array.from({ length: 6 }, (_, index) => [
+        { x: index + 4, y: 4 },
+        { x: index + 4, y: boardSize - 5 },
+      ]).flat()
+    : []
+  const headOffset = Math.floor(boardSize / 4)
+  const laneOffset = Math.floor(boardSize / 8)
   const secondSnake = mode === 'twoHeaded'
     ? [
-        { x: center + 2, y: center },
-        { x: center + 3, y: center },
-        { x: center + 4, y: center },
+        { x: center + headOffset, y: center + laneOffset },
+        { x: center + headOffset + 1, y: center + laneOffset },
+        { x: center + headOffset + 2, y: center + laneOffset },
       ]
     : []
-  const occupied = [...snake, ...secondSnake]
+  const secondSnakeStart = mode === 'twoHeaded'
+    ? [
+        { x: center - headOffset, y: center - laneOffset },
+        { x: center - headOffset - 1, y: center - laneOffset },
+        { x: center - headOffset - 2, y: center - laneOffset },
+      ]
+    : []
+  const primarySnake = mode === 'twoHeaded' ? secondSnakeStart : snake
+  const occupied = [...primarySnake, ...secondSnake, ...obstacles]
   return {
-    snake,
+    snake: primarySnake,
     secondSnake,
-    food: randomFood(occupied, boardSize),
+    obstacles,
+    food: randomFood(occupied, boardSize, obstacles),
     status: 'ready',
     score: 0,
     direction: 'right',
@@ -298,7 +318,10 @@ function App() {
         const hitSelf = bodyToCheck.some(
           (segment) => segment.x === head.x && segment.y === head.y,
         )
-        return { head, isEating, bodyToCheck, hitWall, hitSelf }
+        const hitObstacle = currentGame.obstacles.some(
+          (obstacle) => obstacle.x === head.x && obstacle.y === head.y,
+        )
+        return { head, isEating, bodyToCheck, hitWall, hitSelf, hitObstacle }
       })
       const hitOtherSnake = moves.some((move, index) =>
         moves.some((otherMove, otherIndex) =>
@@ -311,7 +334,7 @@ function App() {
         ),
       )
 
-      if (moves.some((move) => move.hitWall || move.hitSelf) || hitOtherSnake) {
+      if (moves.some((move) => move.hitWall || move.hitSelf || move.hitObstacle) || hitOtherSnake) {
         previousSnakeRef.current = []
         previousSecondSnakeRef.current = []
         updateGame({
@@ -328,9 +351,7 @@ function App() {
       const nextSnakes = moves.map(({ head, bodyToCheck }) => [head, ...bodyToCheck])
       const ateFood = moves.some((move) => move.isEating)
       const points = DIFFICULTIES[currentGame.difficulty].pointsPerApple
-      const score = currentGame.score + (
-        ateFood ? points * (currentGame.mode === 'doublePoints' ? 2 : 1) : 0
-      )
+      const score = currentGame.score + (ateFood ? points : 0)
       const status = nextSnakes.reduce((total, snake) => total + snake.length, 0)
         >= currentGame.boardSize ** 2
         ? 'won'
@@ -353,7 +374,7 @@ function App() {
         snake: nextSnakes[0],
         secondSnake: nextSnakes[1] ?? [],
         food: ateFood && status !== 'won'
-          ? randomFood(nextSnakes.flat(), currentGame.boardSize)
+          ? randomFood(nextSnakes.flat(), currentGame.boardSize, currentGame.obstacles)
           : currentGame.food,
         score,
         status,
@@ -401,47 +422,90 @@ function App() {
       context.stroke()
 
       const now = performance.now()
-      const progress = currentGame.status === 'playing'
+      const progress = currentGame.status === 'playing' && currentGame.mode !== 'wrap'
         ? Math.min(1, (now - lastStepAtRef.current) / stepDurationRef.current)
         : 1
+      if (currentGame.obstacles.length > 0) {
+        currentGame.obstacles.forEach((obstacle) => {
+          const x = obstacle.x * cellSize
+          const y = obstacle.y * cellSize
+          context.fillStyle = '#171525'
+          context.fillRect(x + cellSize * 0.1, y + cellSize * 0.1, cellSize * 0.8, cellSize * 0.8)
+          context.fillStyle = '#ff563b'
+          context.fillRect(x + cellSize * 0.2, y + cellSize * 0.2, cellSize * 0.6, cellSize * 0.6)
+        })
+      }
       const snakes = [currentGame.snake, currentGame.secondSnake]
       const previousSnakes = [previousSnakeRef.current, previousSecondSnakeRef.current]
       const snakeColors = ['#ff563b', '#384cff']
       snakes.forEach((snake, snakeIndex) => {
         const points = snake.map((segment, index) => {
           const previous = previousSnakes[snakeIndex][index] ?? segment
+          let deltaX = segment.x - previous.x
+          let deltaY = segment.y - previous.y
+          if (currentGame.mode === 'wrap') {
+            if (deltaX > boardSize / 2) deltaX -= boardSize
+            if (deltaX < -boardSize / 2) deltaX += boardSize
+            if (deltaY > boardSize / 2) deltaY -= boardSize
+            if (deltaY < -boardSize / 2) deltaY += boardSize
+          }
+          let x = previous.x + deltaX * progress
+          let y = previous.y + deltaY * progress
+          if (currentGame.mode === 'wrap') {
+            x = ((x % boardSize) + boardSize) % boardSize
+            y = ((y % boardSize) + boardSize) % boardSize
+          }
           return {
-            x: (previous.x + (segment.x - previous.x) * progress + 0.5) * cellSize,
-            y: (previous.y + (segment.y - previous.y) * progress + 0.5) * cellSize,
+            x: (x + 0.5) * cellSize,
+            y: (y + 0.5) * cellSize,
           }
         })
-
         if (points.length > 1) {
-          context.beginPath()
-          context.moveTo(points[0].x, points[0].y)
-          for (let index = 1; index < points.length - 1; index += 1) {
-            const point = points[index]
-            const nextPoint = points[index + 1]
-            context.quadraticCurveTo(
-              point.x,
-              point.y,
-              (point.x + nextPoint.x) / 2,
-              (point.y + nextPoint.y) / 2,
-            )
+          const drawSnakeStroke = (color: string, lineWidth: number) => {
+            context.beginPath()
+            context.moveTo(points[0].x, points[0].y)
+            for (let index = 1; index < points.length; index += 1) {
+              const point = points[index]
+              const previous = points[index - 1]
+              const crossesWrap = currentGame.mode === 'wrap' && (
+                Math.abs(point.x - previous.x) > width / 2 ||
+                Math.abs(point.y - previous.y) > width / 2
+              )
+              if (crossesWrap) {
+                context.strokeStyle = color
+                context.lineWidth = lineWidth
+                context.stroke()
+                context.beginPath()
+                context.moveTo(point.x, point.y)
+                continue
+              }
+
+              const nextPoint = points[index + 1]
+              const nextCrossesWrap = nextPoint && currentGame.mode === 'wrap' && (
+                Math.abs(nextPoint.x - point.x) > width / 2 ||
+                Math.abs(nextPoint.y - point.y) > width / 2
+              )
+              if (nextPoint && !nextCrossesWrap) {
+                context.quadraticCurveTo(
+                  point.x,
+                  point.y,
+                  (point.x + nextPoint.x) / 2,
+                  (point.y + nextPoint.y) / 2,
+                )
+              } else {
+                context.lineTo(point.x, point.y)
+              }
+            }
+            context.lineCap = 'round'
+            context.lineJoin = 'round'
+            context.lineWidth = lineWidth
+            context.strokeStyle = color
+            context.stroke()
           }
-          const tail = points[points.length - 1]
-          context.lineTo(tail.x, tail.y)
-          context.lineCap = 'round'
-          context.lineJoin = 'round'
-          context.lineWidth = cellSize * 0.88
-          context.strokeStyle = '#171525'
-          context.stroke()
-          context.lineWidth = cellSize * 0.72
-          context.strokeStyle = snakeColors[snakeIndex]
-          context.stroke()
-          context.lineWidth = cellSize * 0.11
-          context.strokeStyle = '#ffe75b99'
-          context.stroke()
+
+          drawSnakeStroke('#171525', cellSize * 0.88)
+          drawSnakeStroke(snakeColors[snakeIndex], cellSize * 0.72)
+          drawSnakeStroke('#ffe75b99', cellSize * 0.11)
         }
 
         if (points.length > 0) {
@@ -620,7 +684,8 @@ function App() {
           <div className="board-footer">
             <span><i className="legend-snake" /> KÍGYÓ</span>
             <span><i className="legend-food" /> FALAT</span>
-            <span className="footer-hint">FALAT ÉRTÉKE <b>+{DIFFICULTIES[difficulty].pointsPerApple * (mode === 'doublePoints' ? 2 : 1)}</b></span>
+            {mode === 'obstacles' && <span><i className="legend-obstacle" /> AKADÁLY</span>}
+            <span className="footer-hint">FALAT ÉRTÉKE <b>+{DIFFICULTIES[difficulty].pointsPerApple}</b></span>
           </div>
 
           <div className="mobile-controls" aria-label="Érintőképernyős irányítás">

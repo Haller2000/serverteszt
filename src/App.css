@@ -459,6 +459,12 @@
   border-radius: 50%;
 }
 
+.legend-obstacle {
+  background: var(--orange);
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+}
+
 .footer-hint {
   margin-left: auto;
 }
