@@ -3,20 +3,55 @@ import './App.css'
 
 type Point = { x: number; y: number }
 type Direction = 'up' | 'down' | 'left' | 'right'
+type Difficulty = 'easy' | 'medium' | 'hard'
 type GameStatus = 'ready' | 'playing' | 'paused' | 'over' | 'won'
 type GameState = {
   snake: Point[]
   food: Point
   status: GameStatus
   score: number
+  direction: Direction
+  difficulty: Difficulty
+  boardSize: number
 }
 
-const BOARD_SIZE = 20
-const STARTING_SNAKE: Point[] = [
-  { x: 9, y: 10 },
-  { x: 8, y: 10 },
-  { x: 7, y: 10 },
-]
+const DIFFICULTIES: Record<
+  Difficulty,
+  {
+    label: string
+    subtitle: string
+    boardSize: number
+    speed: number
+    minSpeed: number
+    pointsPerApple: number
+  }
+> = {
+  easy: {
+    label: 'Laza',
+    subtitle: '16 × 16 · +5 pont',
+    boardSize: 16,
+    speed: 175,
+    minSpeed: 125,
+    pointsPerApple: 5,
+  },
+  medium: {
+    label: 'Klasszikus',
+    subtitle: '20 × 20 · +10 pont',
+    boardSize: 20,
+    speed: 130,
+    minSpeed: 90,
+    pointsPerApple: 10,
+  },
+  hard: {
+    label: 'Vad tempó',
+    subtitle: '24 × 24 · +20 pont',
+    boardSize: 24,
+    speed: 95,
+    minSpeed: 65,
+    pointsPerApple: 20,
+  },
+}
+
 const DIRECTIONS: Record<Direction, Point> = {
   up: { x: 0, y: -1 },
   down: { x: 0, y: 1 },
@@ -30,10 +65,10 @@ const OPPOSITE: Record<Direction, Direction> = {
   right: 'left',
 }
 
-function randomFood(snake: Point[]): Point {
+function randomFood(snake: Point[], boardSize: number): Point {
   const emptyCells: Point[] = []
-  for (let y = 0; y < BOARD_SIZE; y += 1) {
-    for (let x = 0; x < BOARD_SIZE; x += 1) {
+  for (let y = 0; y < boardSize; y += 1) {
+    for (let x = 0; x < boardSize; x += 1) {
       if (!snake.some((segment) => segment.x === x && segment.y === y)) {
         emptyCells.push({ x, y })
       }
@@ -42,69 +77,94 @@ function randomFood(snake: Point[]): Point {
   return emptyCells[Math.floor(Math.random() * emptyCells.length)] ?? { x: 0, y: 0 }
 }
 
-function App() {
-  const [game, setGame] = useState<GameState>(() => ({
-    snake: STARTING_SNAKE,
-    food: { x: 14, y: 10 },
+function createGame(difficulty: Difficulty): GameState {
+  const boardSize = DIFFICULTIES[difficulty].boardSize
+  const center = Math.floor(boardSize / 2)
+  const snake = [
+    { x: center, y: center },
+    { x: center - 1, y: center },
+    { x: center - 2, y: center },
+  ]
+  return {
+    snake,
+    food: randomFood(snake, boardSize),
     status: 'ready',
     score: 0,
-  }))
-  const [highScore, setHighScore] = useState(() => {
-    const savedScore = Number(window.localStorage.getItem('snake-high-score'))
-    return Number.isFinite(savedScore) ? savedScore : 0
-  })
-  const highScoreRef = useRef(highScore)
+    direction: 'right',
+    difficulty,
+    boardSize,
+  }
+}
+
+function getSavedScore(key: string): number {
+  const score = Number(window.localStorage.getItem(key))
+  return Number.isFinite(score) && score > 0 ? score : 0
+}
+
+function getSavedHighScores(): Record<Difficulty, number> {
+  return {
+    easy: getSavedScore('snake-high-score-easy'),
+    medium: getSavedScore('snake-high-score-medium') || getSavedScore('snake-high-score'),
+    hard: getSavedScore('snake-high-score-hard'),
+  }
+}
+
+function App() {
+  const [difficulty, setDifficulty] = useState<Difficulty>('medium')
+  const [game, setGame] = useState<GameState>(() => createGame('medium'))
+  const [highScores, setHighScores] = useState(getSavedHighScores)
+  const highScoresRef = useRef(highScores)
   const directionRef = useRef<Direction>('right')
+  const queuedDirectionsRef = useRef<Direction[]>([])
   const gameRef = useRef(game)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const previousSnakeRef = useRef(game.snake)
+  const lastStepAtRef = useRef(0)
+  const stepDurationRef = useRef(DIFFICULTIES.medium.speed)
 
   const updateGame = useCallback((nextGame: GameState) => {
     gameRef.current = nextGame
     setGame(nextGame)
   }, [])
 
-  const startGame = useCallback(() => {
+  const startGame = useCallback((nextDifficulty: Difficulty = difficulty) => {
+    setDifficulty(nextDifficulty)
     directionRef.current = 'right'
-    updateGame({
-      snake: STARTING_SNAKE,
-      food: randomFood(STARTING_SNAKE),
-      status: 'playing',
-      score: 0,
-    })
+    queuedDirectionsRef.current = []
+    const nextGame = createGame(nextDifficulty)
+    previousSnakeRef.current = nextGame.snake
+    lastStepAtRef.current = performance.now()
+    stepDurationRef.current = DIFFICULTIES[nextDifficulty].speed
+    updateGame({ ...nextGame, status: 'playing' })
+  }, [difficulty, updateGame])
+
+  const selectDifficulty = useCallback((nextDifficulty: Difficulty) => {
+    setDifficulty(nextDifficulty)
+    directionRef.current = 'right'
+    queuedDirectionsRef.current = []
+    const nextGame = createGame(nextDifficulty)
+    previousSnakeRef.current = nextGame.snake
+    lastStepAtRef.current = performance.now()
+    stepDurationRef.current = DIFFICULTIES[nextDifficulty].speed
+    updateGame(nextGame)
   }, [updateGame])
 
   const changeDirection = useCallback((nextDirection: Direction) => {
-    const currentDirection = directionRef.current
-    if (nextDirection === OPPOSITE[currentDirection]) return
-    directionRef.current = nextDirection
+    const queue = queuedDirectionsRef.current
+    const lastDirection = queue.at(-1) ?? directionRef.current
+    if (
+      nextDirection === lastDirection ||
+      nextDirection === OPPOSITE[lastDirection] ||
+      queue.length >= 2
+    ) return
+    queue.push(nextDirection)
   }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const directionKeys: Record<string, Direction> = {
-        ArrowUp: 'up',
-        w: 'up',
-        W: 'up',
-        ArrowDown: 'down',
-        s: 'down',
-        S: 'down',
-        ArrowLeft: 'left',
-        a: 'left',
-        A: 'left',
-        ArrowRight: 'right',
-        d: 'right',
-        D: 'right',
-      }
-      const nextDirection = directionKeys[event.key]
-      if (nextDirection) {
-        event.preventDefault()
-        changeDirection(nextDirection)
-        if (gameRef.current.status === 'ready') {
-          updateGame({ ...gameRef.current, status: 'playing' })
-        }
-        return
-      }
       if (event.code === 'Space') {
         event.preventDefault()
+        if (event.repeat) return
         const { status } = gameRef.current
         if (status === 'ready' || status === 'over' || status === 'won') {
           startGame()
@@ -114,6 +174,26 @@ function App() {
             status: status === 'playing' ? 'paused' : 'playing',
           })
         }
+        return
+      }
+
+      const directionKeys: Record<string, Direction> = {
+        arrowup: 'up',
+        w: 'up',
+        arrowdown: 'down',
+        s: 'down',
+        arrowleft: 'left',
+        a: 'left',
+        arrowright: 'right',
+        d: 'right',
+      }
+      const nextDirection = directionKeys[event.key.toLowerCase()]
+      if (!nextDirection) return
+      event.preventDefault()
+      if (event.repeat) return
+      changeDirection(nextDirection)
+      if (gameRef.current.status === 'ready') {
+        updateGame({ ...gameRef.current, status: 'playing' })
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -123,8 +203,19 @@ function App() {
   useEffect(() => {
     if (game.status !== 'playing') return
 
+    const settings = DIFFICULTIES[game.difficulty]
+    const tickDuration = Math.max(
+      settings.minSpeed,
+      settings.speed - Math.floor(game.score / 60) * 4,
+    )
+    stepDurationRef.current = tickDuration
     const timer = window.setInterval(() => {
       const currentGame = gameRef.current
+      previousSnakeRef.current = currentGame.snake
+      lastStepAtRef.current = performance.now()
+      const queuedDirection = queuedDirectionsRef.current.shift()
+      if (queuedDirection) directionRef.current = queuedDirection
+
       const movement = DIRECTIONS[directionRef.current]
       const head = {
         x: currentGame.snake[0].x + movement.x,
@@ -135,34 +226,195 @@ function App() {
         ? currentGame.snake
         : currentGame.snake.slice(0, -1)
       const hitWall =
-        head.x < 0 || head.x >= BOARD_SIZE || head.y < 0 || head.y >= BOARD_SIZE
+        head.x < 0 ||
+        head.x >= currentGame.boardSize ||
+        head.y < 0 ||
+        head.y >= currentGame.boardSize
       const hitSelf = bodyToCheck.some(
         (segment) => segment.x === head.x && segment.y === head.y,
       )
 
       if (hitWall || hitSelf) {
-        updateGame({ ...currentGame, status: 'over' })
+        previousSnakeRef.current = []
+        updateGame({
+          ...currentGame,
+          snake: [],
+          direction: directionRef.current,
+          status: 'over',
+        })
         return
       }
 
       const snake = [head, ...bodyToCheck]
-      const score = currentGame.score + (isEating ? 10 : 0)
-      const status = snake.length === BOARD_SIZE * BOARD_SIZE ? 'won' : 'playing'
-      if (score > highScoreRef.current) {
-        highScoreRef.current = score
-        setHighScore(score)
-        window.localStorage.setItem('snake-high-score', String(score))
+      const score = currentGame.score + (
+        isEating ? DIFFICULTIES[currentGame.difficulty].pointsPerApple : 0
+      )
+      const status = snake.length === currentGame.boardSize ** 2 ? 'won' : 'playing'
+      const currentHighScore = highScoresRef.current[currentGame.difficulty]
+      if (score > currentHighScore) {
+        const nextHighScores = {
+          ...highScoresRef.current,
+          [currentGame.difficulty]: score,
+        }
+        highScoresRef.current = nextHighScores
+        setHighScores(nextHighScores)
+        window.localStorage.setItem(
+          `snake-high-score-${currentGame.difficulty}`,
+          String(score),
+        )
       }
       updateGame({
+        ...currentGame,
         snake,
-        food: isEating && status !== 'won' ? randomFood(snake) : currentGame.food,
+        food: isEating && status !== 'won'
+          ? randomFood(snake, currentGame.boardSize)
+          : currentGame.food,
         score,
         status,
+        direction: directionRef.current,
       })
-    }, Math.max(75, 145 - Math.floor(game.score / 50) * 5))
+    }, tickDuration)
 
     return () => window.clearInterval(timer)
-  }, [game.score, game.status, updateGame])
+  }, [game.difficulty, game.score, game.status, updateGame])
+
+  useEffect(() => {
+    let animationFrame = 0
+
+    const draw = () => {
+      const canvas = canvasRef.current
+      const context = canvas?.getContext('2d')
+      if (!canvas || !context) return
+
+      const width = canvas.clientWidth
+      const pixelRatio = window.devicePixelRatio || 1
+      const pixelWidth = Math.max(1, Math.round(width * pixelRatio))
+      if (canvas.width !== pixelWidth || canvas.height !== pixelWidth) {
+        canvas.width = pixelWidth
+        canvas.height = pixelWidth
+      }
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+      context.clearRect(0, 0, width, width)
+
+      const currentGame = gameRef.current
+      const boardSize = currentGame.boardSize
+      const cellSize = width / boardSize
+      context.fillStyle = '#fff0c4'
+      context.fillRect(0, 0, width, width)
+      context.beginPath()
+      context.strokeStyle = '#392b6d1c'
+      context.lineWidth = 1
+      for (let cell = 1; cell < boardSize; cell += 1) {
+        const offset = cell * cellSize
+        context.moveTo(offset, 0)
+        context.lineTo(offset, width)
+        context.moveTo(0, offset)
+        context.lineTo(width, offset)
+      }
+      context.stroke()
+
+      const now = performance.now()
+      const progress = currentGame.status === 'playing'
+        ? Math.min(1, (now - lastStepAtRef.current) / stepDurationRef.current)
+        : 1
+      const previousSnake = previousSnakeRef.current
+      const points = currentGame.snake.map((segment, index) => {
+        const previous = previousSnake[index] ?? segment
+        return {
+          x: (previous.x + (segment.x - previous.x) * progress + 0.5) * cellSize,
+          y: (previous.y + (segment.y - previous.y) * progress + 0.5) * cellSize,
+        }
+      })
+
+      if (points.length > 1) {
+        context.beginPath()
+        context.moveTo(points[0].x, points[0].y)
+        for (let index = 1; index < points.length - 1; index += 1) {
+          const point = points[index]
+          const nextPoint = points[index + 1]
+          context.quadraticCurveTo(
+            point.x,
+            point.y,
+            (point.x + nextPoint.x) / 2,
+            (point.y + nextPoint.y) / 2,
+          )
+        }
+        const tail = points[points.length - 1]
+        context.lineTo(tail.x, tail.y)
+        context.lineCap = 'round'
+        context.lineJoin = 'round'
+        context.lineWidth = cellSize * 0.88
+        context.strokeStyle = '#171525'
+        context.stroke()
+        context.lineWidth = cellSize * 0.72
+        context.strokeStyle = '#ff563b'
+        context.stroke()
+        context.lineWidth = cellSize * 0.11
+        context.strokeStyle = '#ffe75b99'
+        context.stroke()
+      }
+
+      if (points.length > 0) {
+        const head = points[0]
+        context.beginPath()
+        context.arc(head.x, head.y, cellSize * 0.43, 0, Math.PI * 2)
+        context.fillStyle = '#ffe75b'
+        context.fill()
+
+        const forward = DIRECTIONS[currentGame.direction]
+        const side = { x: -forward.y, y: forward.x }
+        for (const sideOffset of [-1, 1]) {
+          const eyeX = head.x + (forward.x * 0.11 + side.x * sideOffset * 0.19) * cellSize
+          const eyeY = head.y + (forward.y * 0.11 + side.y * sideOffset * 0.19) * cellSize
+          context.beginPath()
+          context.arc(eyeX, eyeY, cellSize * 0.115, 0, Math.PI * 2)
+          context.fillStyle = '#fffaff'
+          context.fill()
+          context.beginPath()
+          context.arc(
+            eyeX + forward.x * cellSize * 0.035,
+            eyeY + forward.y * cellSize * 0.035,
+            cellSize * 0.052,
+            0,
+            Math.PI * 2,
+          )
+          context.fillStyle = '#29204d'
+          context.fill()
+        }
+      }
+
+      const foodX = (currentGame.food.x + 0.5) * cellSize
+      const foodY = (currentGame.food.y + 0.53) * cellSize
+      const pulse = 1 + Math.sin(now / 170) * 0.055
+      context.save()
+      context.translate(foodX, foodY)
+      context.scale(pulse, pulse)
+      context.beginPath()
+      context.ellipse(0, cellSize * 0.07, cellSize * 0.31, cellSize * 0.29, 0, 0, Math.PI * 2)
+      context.fillStyle = '#384cff'
+      context.fill()
+      context.beginPath()
+      context.ellipse(-cellSize * 0.1, cellSize * 0.01, cellSize * 0.15, cellSize * 0.19, 0.4, 0, Math.PI * 2)
+      context.fillStyle = '#91a5ff'
+      context.fill()
+      context.beginPath()
+      context.ellipse(cellSize * 0.13, -cellSize * 0.27, cellSize * 0.12, cellSize * 0.065, -0.5, 0, Math.PI * 2)
+      context.fillStyle = '#ffe75b'
+      context.fill()
+      context.beginPath()
+      context.moveTo(0, -cellSize * 0.2)
+      context.lineTo(cellSize * 0.015, -cellSize * 0.34)
+      context.strokeStyle = '#35265b'
+      context.lineWidth = Math.max(1, cellSize * 0.045)
+      context.stroke()
+      context.restore()
+
+      animationFrame = window.requestAnimationFrame(draw)
+    }
+
+    draw()
+    return () => window.cancelAnimationFrame(animationFrame)
+  }, [])
 
   const togglePause = () => {
     if (game.status === 'ready' || game.status === 'over' || game.status === 'won') {
@@ -179,82 +431,58 @@ function App() {
     game.status === 'ready'
       ? 'Készen állsz?'
       : game.status === 'paused'
-        ? 'Szünet'
+        ? 'Pihenő!'
         : game.status === 'won'
-          ? 'Nyertél!'
-          : 'Vége a játéknak'
+          ? 'Micsoda menet!'
+          : 'Hoppá, bumm!'
   const overlayText =
     game.status === 'ready'
-      ? 'Gyűjtsd be a fénylő almákat, és ne ütközz a falnak!'
+      ? 'Kapd el az almát, növessz hosszú kígyót, és vigyázz a kanyarokkal!'
       : game.status === 'paused'
-        ? 'A kígyó most pihen. Folytasd, amikor készen állsz.'
+        ? 'A kígyó szusszan egyet. Indulhat tovább?'
         : game.status === 'won'
-          ? 'Hihetetlen! Betöltötted az egész pályát.'
-          : 'Szép menet! Próbáld megdönteni a rekordodat.'
-  const snakePositions = new Map(
-    game.snake.map((segment, index) => [`${segment.x},${segment.y}`, index]),
-  )
+          ? 'Betöltötted az egész kertet. Ez aztán a teljesítmény!'
+          : 'Ennek a körnek vége, de a rekord még vár rád.'
+  const statusLabel =
+    game.status === 'playing'
+      ? 'NYOMÁS'
+      : game.status === 'paused'
+        ? 'PIHENŐ'
+        : game.status === 'won'
+          ? 'NYERTÉL!'
+          : game.status === 'over'
+            ? 'BAMM!'
+            : 'KÉSZEN ÁLL'
 
   return (
     <main className="game-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Snake Arcade főoldal">
-          <span className="brand-mark">S</span>
-          <span>ARCADE<span className="brand-dot">.</span></span>
+        <a className="brand" href="/" aria-label="Snake Shift főoldal">
+          <span className="brand-mark">↗</span>
+          <span>FLIP<span className="brand-dot">/</span>SNAKE</span>
         </a>
-        <span className="topbar-label"><span className="live-dot" /> KLASSZIKUS JÁTÉK</span>
+        <span className="topbar-note"><span className="sparkle">✳</span> RÉGI SZABÁLYOK <b>ÚJ SEBESSÉG</b></span>
       </header>
 
-      <section className="game-layout" aria-label="Snake játék">
+      <section className="game-stage" aria-label="Snake játék">
         <div className="game-copy">
-          <p className="eyebrow"><span /> AZ ÖRÖK KLASSZIKUS</p>
-          <h1>Snake<span>.</span></h1>
+          <p className="eyebrow"><span>✳</span> ARCADE / PÁLYATESZT 04</p>
+          <h1>SNAKE<br /><em>SHIFT</em><span className="title-star">✳</span></h1>
           <p className="intro">
-            Nőj egyre nagyobbra, gyűjtsd a pontokat, és maradj játékban!
+            Egy falat. Egy kígyó. Egy rossz kanyar, és kezdheted elölről.
           </p>
+        </div>
 
-          <div className="score-row">
-            <div className="score-card">
-              <span className="score-label">PONTSZÁM</span>
-              <strong>{String(game.score).padStart(3, '0')}</strong>
-            </div>
-            <div className="score-card best-score">
-              <span className="score-label">REKORD</span>
-              <strong>{String(highScore).padStart(3, '0')}</strong>
-            </div>
+        <div className="score-row">
+          <div className="score-card score-current">
+            <span className="score-label">PONTSZÁM / MOST</span>
+            <strong>{String(game.score).padStart(3, '0')}</strong>
+            <span className="score-doodle">EZ A KÖR ↗</span>
           </div>
-
-          <div className="controls">
-            <p className="section-label">IRÁNYÍTÁS</p>
-            <div className="key-instructions">
-              <span className="key-icon">⌨</span>
-              <span>Használd a <b>nyilakat</b> vagy a <b>W A S D</b> gombokat</span>
-            </div>
-            <div className="key-instructions">
-              <span className="key-icon">␣</span>
-              <span><b>Space</b> a szünethez</span>
-            </div>
-          </div>
-
-          <div className="action-row">
-            <button className="primary-button" onClick={togglePause}>
-              <span>{game.status === 'playing' ? 'Ⅱ' : '▶'}</span>
-              {game.status === 'playing'
-                ? 'Szünet'
-                : game.status === 'paused'
-                  ? 'Folytatás'
-                  : game.status === 'ready'
-                    ? 'Játék indítása'
-                    : 'Új játék'}
-            </button>
-            <button
-              className="icon-button"
-              onClick={startGame}
-              aria-label="Új játék indítása"
-              title="Új játék"
-            >
-              ↻
-            </button>
+          <div className="score-card score-best">
+            <span className="score-label">REKORD / {difficulty.toUpperCase()}</span>
+            <strong>{String(highScores[difficulty]).padStart(3, '0')}</strong>
+            <span className="score-doodle">EBBEN A MÓDBAN</span>
           </div>
         </div>
 
@@ -262,39 +490,34 @@ function App() {
           <div className="board-heading">
             <div>
               <span className="section-label">JÁTÉKTÉR</span>
-              <span className="board-subtitle">20 × 20</span>
+              <span className="board-subtitle">{game.boardSize} × {game.boardSize}</span>
             </div>
             <span className={`status-pill status-${game.status}`}>
-              <span />{game.status === 'playing' ? 'JÁTÉK' : game.status === 'paused' ? 'SZÜNET' : game.status === 'won' ? 'NYERTÉL' : game.status === 'over' ? 'VÉGE' : 'KÉSZEN ÁLL'}
+              <span />{statusLabel}
             </span>
           </div>
 
           <div className="board-wrap">
-            <div className="game-board" role="img" aria-label={`Snake játéktábla, pontszám: ${game.score}`}>
-              {Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, index) => {
-                const x = index % BOARD_SIZE
-                const y = Math.floor(index / BOARD_SIZE)
-                const snakeIndex = snakePositions.get(`${x},${y}`)
-                const isFood = game.food.x === x && game.food.y === y
-                const classes = [
-                  'board-cell',
-                  snakeIndex === 0 ? 'snake-head' : '',
-                  snakeIndex !== undefined && snakeIndex > 0 ? 'snake-body' : '',
-                  isFood ? 'food-cell' : '',
-                ].filter(Boolean).join(' ')
-                return <div className={classes} key={`${x}-${y}`} />
-              })}
-            </div>
+            <canvas
+              ref={canvasRef}
+              className="game-board"
+              role="img"
+              aria-label={`Snake játéktábla, pontszám: ${game.score}`}
+            />
             {game.status !== 'playing' && (
               <div className="board-overlay">
                 <div className="overlay-content">
                   <span className="overlay-icon">
-                    {game.status === 'paused' ? 'Ⅱ' : game.status === 'over' ? '↻' : game.status === 'won' ? '★' : '▶'}
+                    {game.status === 'paused' ? 'Ⅱ' : game.status === 'over' ? '↻' : game.status === 'won' ? '✦' : '◉'}
                   </span>
                   <h2>{overlayTitle}</h2>
                   <p>{overlayText}</p>
                   <button className="overlay-button" onClick={togglePause}>
-                    {game.status === 'paused' ? 'Folytatás' : game.status === 'ready' ? 'Kezdjük!' : 'Újra játszom'}
+                    {game.status === 'paused'
+                      ? 'Folytassuk!'
+                      : game.status === 'ready'
+                        ? 'Kezdjük!'
+                        : 'Újra játszom'}
                     <span>→</span>
                   </button>
                 </div>
@@ -302,9 +525,9 @@ function App() {
             )}
           </div>
           <div className="board-footer">
-            <span><i className="legend-snake" /> TE</span>
-            <span><i className="legend-food" /> ALMA</span>
-            <span className="footer-hint">KAPD EL, NE ÜTKÖZZ!</span>
+            <span><i className="legend-snake" /> KÍGYÓ</span>
+            <span><i className="legend-food" /> FALAT</span>
+            <span className="footer-hint">FALAT ÉRTÉKE <b>+{DIFFICULTIES[difficulty].pointsPerApple}</b></span>
           </div>
 
           <div className="mobile-controls" aria-label="Érintőképernyős irányítás">
@@ -315,12 +538,65 @@ function App() {
               <button onClick={() => changeDirection('right')} aria-label="Jobbra">→</button>
             </div>
           </div>
+          <span className="board-sticker">NO<br />BRAKES</span>
+          <span className="board-coordinate">GRID {String(game.boardSize).padStart(2, '0')}</span>
+        </div>
+
+        <div className="game-controls">
+          <div className="difficulty-picker">
+            <p className="section-label">VÁLASSZ NEHÉZSÉGET <span>↘</span></p>
+            <div className="difficulty-options">
+              {(Object.keys(DIFFICULTIES) as Difficulty[]).map((level, index) => (
+                <button
+                  className={`difficulty-card ${difficulty === level ? 'is-selected' : ''}`}
+                  key={level}
+                  onClick={() => selectDifficulty(level)}
+                  aria-pressed={difficulty === level}
+                >
+                  <span className="difficulty-index">0{index + 1}</span>
+                  <span className="difficulty-name">{DIFFICULTIES[level].label}</span>
+                  <small>{DIFFICULTIES[level].boardSize} × {DIFFICULTIES[level].boardSize}</small>
+                  <b>+{DIFFICULTIES[level].pointsPerApple}<i> / FALAT</i></b>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="controls">
+            <div className="control-heading">
+              <span className="section-label">IRÁNYÍTÁS</span>
+              <span className="control-scribble">figyelj a kanyarra</span>
+            </div>
+            <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span> / </span><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd></p>
+            <p><kbd>SPACE</kbd><span> szünet / folytatás</span></p>
+          </div>
+
+          <div className="action-row">
+            <button className="primary-button" onClick={togglePause}>
+              <span>{game.status === 'playing' ? 'Ⅱ' : '↗'}</span>
+              {game.status === 'playing'
+                ? 'SZÜNET'
+                : game.status === 'paused'
+                  ? 'FOLYTATOM'
+                  : game.status === 'ready'
+                    ? 'RAJTA!'
+                    : 'MÉG EGY KÖR'}
+            </button>
+            <button
+              className="icon-button"
+              onClick={() => startGame()}
+              aria-label="Új játék indítása"
+              title="Új játék"
+            >
+              ↻
+            </button>
+          </div>
         </div>
       </section>
 
       <footer className="page-footer">
-        <span>EGYSZERŰEN JÓ JÁTSZANI.</span>
-        <span>© SNAKE ARCADE <b>•</b> 2026</span>
+        <span>NE HARAPD LE A FARKAD <b>✳</b> KAPD EL A FALATOT</span>
+        <span>FLIP/SNAKE · 01-ES JÁTÉKOS</span>
       </footer>
     </main>
   )
