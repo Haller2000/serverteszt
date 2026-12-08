@@ -422,7 +422,7 @@ function App() {
       context.stroke()
 
       const now = performance.now()
-      const progress = currentGame.status === 'playing' && currentGame.mode !== 'wrap'
+      const progress = currentGame.status === 'playing'
         ? Math.min(1, (now - lastStepAtRef.current) / stepDurationRef.current)
         : 1
       if (currentGame.obstacles.length > 0) {
@@ -439,7 +439,8 @@ function App() {
       const previousSnakes = [previousSnakeRef.current, previousSecondSnakeRef.current]
       const snakeColors = ['#ff563b', '#384cff']
       snakes.forEach((snake, snakeIndex) => {
-        const points = snake.map((segment, index) => {
+        const points: Point[] = []
+        snake.forEach((segment, index) => {
           const previous = previousSnakes[snakeIndex][index] ?? segment
           let deltaX = segment.x - previous.x
           let deltaY = segment.y - previous.y
@@ -449,95 +450,85 @@ function App() {
             if (deltaY > boardSize / 2) deltaY -= boardSize
             if (deltaY < -boardSize / 2) deltaY += boardSize
           }
-          let x = previous.x + deltaX * progress
-          let y = previous.y + deltaY * progress
-          if (currentGame.mode === 'wrap') {
-            x = ((x % boardSize) + boardSize) % boardSize
-            y = ((y % boardSize) + boardSize) % boardSize
+          const point = {
+            x: (previous.x + deltaX * progress + 0.5) * cellSize,
+            y: (previous.y + deltaY * progress + 0.5) * cellSize,
           }
-          return {
-            x: (x + 0.5) * cellSize,
-            y: (y + 0.5) * cellSize,
+          if (currentGame.mode === 'wrap' && index > 0) {
+            const previousPoint = points[index - 1]
+            while (point.x - previousPoint.x > width / 2) point.x -= width
+            while (point.x - previousPoint.x < -width / 2) point.x += width
+            while (point.y - previousPoint.y > width / 2) point.y -= width
+            while (point.y - previousPoint.y < -width / 2) point.y += width
           }
+          points.push(point)
         })
-        if (points.length > 1) {
-          const drawSnakeStroke = (color: string, lineWidth: number) => {
-            context.beginPath()
-            context.moveTo(points[0].x, points[0].y)
-            for (let index = 1; index < points.length; index += 1) {
-              const point = points[index]
-              const previous = points[index - 1]
-              const crossesWrap = currentGame.mode === 'wrap' && (
-                Math.abs(point.x - previous.x) > width / 2 ||
-                Math.abs(point.y - previous.y) > width / 2
-              )
-              if (crossesWrap) {
-                context.strokeStyle = color
-                context.lineWidth = lineWidth
-                context.stroke()
+        const offsets = currentGame.mode === 'wrap' ? [-width, 0, width] : [0]
+        offsets.forEach((offsetX) => {
+          offsets.forEach((offsetY) => {
+            context.save()
+            context.translate(offsetX, offsetY)
+            if (points.length > 1) {
+              const drawSnakeStroke = (color: string, lineWidth: number) => {
                 context.beginPath()
-                context.moveTo(point.x, point.y)
-                continue
+                context.moveTo(points[0].x, points[0].y)
+                for (let index = 1; index < points.length - 1; index += 1) {
+                  const point = points[index]
+                  const nextPoint = points[index + 1]
+                  context.quadraticCurveTo(
+                    point.x,
+                    point.y,
+                    (point.x + nextPoint.x) / 2,
+                    (point.y + nextPoint.y) / 2,
+                  )
+                }
+                const tail = points[points.length - 1]
+                context.lineTo(tail.x, tail.y)
+                context.lineCap = 'round'
+                context.lineJoin = 'round'
+                context.lineWidth = lineWidth
+                context.strokeStyle = color
+                context.stroke()
               }
 
-              const nextPoint = points[index + 1]
-              const nextCrossesWrap = nextPoint && currentGame.mode === 'wrap' && (
-                Math.abs(nextPoint.x - point.x) > width / 2 ||
-                Math.abs(nextPoint.y - point.y) > width / 2
-              )
-              if (nextPoint && !nextCrossesWrap) {
-                context.quadraticCurveTo(
-                  point.x,
-                  point.y,
-                  (point.x + nextPoint.x) / 2,
-                  (point.y + nextPoint.y) / 2,
+              drawSnakeStroke('#171525', cellSize * 0.88)
+              drawSnakeStroke(snakeColors[snakeIndex], cellSize * 0.72)
+              drawSnakeStroke('#ffe75b99', cellSize * 0.11)
+            }
+
+            if (points.length > 0) {
+              const head = points[0]
+              context.beginPath()
+              context.arc(head.x, head.y, cellSize * 0.43, 0, Math.PI * 2)
+              context.fillStyle = '#ffe75b'
+              context.fill()
+
+              const forward = DIRECTIONS[snakeIndex === 0
+                ? currentGame.direction
+                : currentGame.secondDirection]
+              const side = { x: -forward.y, y: forward.x }
+              for (const sideOffset of [-1, 1]) {
+                const eyeX = head.x + (forward.x * 0.11 + side.x * sideOffset * 0.19) * cellSize
+                const eyeY = head.y + (forward.y * 0.11 + side.y * sideOffset * 0.19) * cellSize
+                context.beginPath()
+                context.arc(eyeX, eyeY, cellSize * 0.115, 0, Math.PI * 2)
+                context.fillStyle = '#fffaff'
+                context.fill()
+                context.beginPath()
+                context.arc(
+                  eyeX + forward.x * cellSize * 0.035,
+                  eyeY + forward.y * cellSize * 0.035,
+                  cellSize * 0.052,
+                  0,
+                  Math.PI * 2,
                 )
-              } else {
-                context.lineTo(point.x, point.y)
+                context.fillStyle = '#29204d'
+                context.fill()
               }
             }
-            context.lineCap = 'round'
-            context.lineJoin = 'round'
-            context.lineWidth = lineWidth
-            context.strokeStyle = color
-            context.stroke()
-          }
-
-          drawSnakeStroke('#171525', cellSize * 0.88)
-          drawSnakeStroke(snakeColors[snakeIndex], cellSize * 0.72)
-          drawSnakeStroke('#ffe75b99', cellSize * 0.11)
-        }
-
-        if (points.length > 0) {
-          const head = points[0]
-          context.beginPath()
-          context.arc(head.x, head.y, cellSize * 0.43, 0, Math.PI * 2)
-          context.fillStyle = '#ffe75b'
-          context.fill()
-
-          const forward = DIRECTIONS[snakeIndex === 0
-            ? currentGame.direction
-            : currentGame.secondDirection]
-          const side = { x: -forward.y, y: forward.x }
-          for (const sideOffset of [-1, 1]) {
-            const eyeX = head.x + (forward.x * 0.11 + side.x * sideOffset * 0.19) * cellSize
-            const eyeY = head.y + (forward.y * 0.11 + side.y * sideOffset * 0.19) * cellSize
-            context.beginPath()
-            context.arc(eyeX, eyeY, cellSize * 0.115, 0, Math.PI * 2)
-            context.fillStyle = '#fffaff'
-            context.fill()
-            context.beginPath()
-            context.arc(
-              eyeX + forward.x * cellSize * 0.035,
-              eyeY + forward.y * cellSize * 0.035,
-              cellSize * 0.052,
-              0,
-              Math.PI * 2,
-            )
-            context.fillStyle = '#29204d'
-            context.fill()
-          }
-        }
+            context.restore()
+          })
+        })
       })
 
       const foodX = (currentGame.food.x + 0.5) * cellSize
